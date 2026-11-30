@@ -2,8 +2,10 @@
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { fetchHealth } from '../api/health';
+import { useUserStore } from '../stores/user';
 
 const router = useRouter();
+const userStore = useUserStore();
 const backendStatus = ref<'checking' | 'online' | 'offline'>('checking');
 
 onMounted(async () => {
@@ -14,6 +16,10 @@ onMounted(async () => {
     backendStatus.value = 'offline';
   }
 });
+
+function goChat() {
+  router.push(userStore.isLoggedIn ? '/chat' : '/login');
+}
 </script>
 
 <template>
@@ -41,6 +47,6 @@ onMounted(async () => {
       </span>
     </div>
 
-    <el-button type="primary" @click="router.push('/chat')">进入对话</el-button>
+    <el-button type="primary" @click="goChat">进入对话</el-button>
   </div>
 </template>

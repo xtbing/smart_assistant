@@ -1,20 +1,53 @@
 """main_service 启动入口。
 
-阶段0：仅提供一个可运行的 FastAPI 应用 + /health 健康检查。
-后续阶段在此基础上加入鉴权、会话、文档、聊天等路由。
+阶段1：完成 MVP 纯对话链路。
+- lifespan：建表 + 创建默认管理员 root/admin123
+- 路由：/users/* 鉴权、/api/chat 聊天
 """
 from __future__ import annotations
+
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.routers import chat, users
+from app.services.auth_service import get_password_hash
 from config.settings import Settings
+from db import Base, engine, SessionLocal
+from models import UserModel
 from utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-app = FastAPI(title="Smart Assistant - Main Service", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 建表 + 创建默认管理员 root/admin123
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        root = db.query(UserModel).filter(UserModel.username == "root").first()
+        if root is None:
+            db.add(
+                UserModel(
+                    username="root",
+                    full_name="Administrator",
+                    email="admin@example.com",
+                    hashed_password=get_password_hash("admin123"),
+                    disabled=False,
+                    role="admin",
+                )
+            )
+            db.commit()
+            logger.info("created default admin root/admin123")
+    finally:
+        db.close()
+    yield
+
+
+app = FastAPI(title="Smart Assistant - Main Service", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -23,6 +56,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(users.router, prefix="/users", tags=["users"])
+app.include_router(chat.router, prefix="/api", tags=["chat"])
 
 
 @app.get("/health")

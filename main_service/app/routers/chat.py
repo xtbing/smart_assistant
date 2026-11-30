@@ -1,0 +1,64 @@
+"""聊天路由。
+
+阶段1：
+- POST /api/chat         非流式
+- POST /api/chat/stream  流式（SSE）
+
+线程隔离：把用户名用 uuid5 映射为确定性 thread_id，保证同一用户
+多轮对话落在同一个 LangGraph 线程上。
+"""
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+
+from app.schemas import ChatRequest
+from app.services.auth_service import get_current_user
+from app.services.custom_langgraph_service import CustomLangGraphService
+from models import UserModel
+
+router = APIRouter()
+
+langgraph_svc = CustomLangGraphService()
+
+
+def _thread_id_for(username: str, conversation_id: str | None) -> str:
+    """用户名 + 会话ID 映射为确定性 UUID。
+
+    同一用户名同一会话 => 同一 thread_id => 共享上下文；
+    不同会话 => 不同 thread_id => 相互隔离。
+    """
+    seed = f"{username}:{conversation_id or 'default'}"
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, seed))
+
+
+@router.post("/chat")
+async def chat(
+    req: ChatRequest,
+    _user: UserModel = Depends(get_current_user),
+):
+    thread_id = _thread_id_for(_user.username, req.conversation_id)
+    result = await langgraph_svc.chat(thread_id, req.message)
+    if result.get("error"):
+        raise HTTPException(status_code=502, detail=result["error"])
+    return {"thread_id": thread_id, "answer": result.get("answer", "")}
+
+
+@router.post("/chat/stream")
+async def chat_stream(
+    req: ChatRequest,
+    _user: UserModel = Depends(get_current_user),
+):
+    thread_id = _thread_id_for(_user.username, req.conversation_id)
+
+    async def gen():
+        async for line in langgraph_svc.chat_stream(thread_id, req.message):
+            yield line + "\n"
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
