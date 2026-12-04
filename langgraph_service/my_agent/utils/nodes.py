@@ -73,6 +73,50 @@ def knowledge_agent(state: GraphState) -> dict:
     return {"messages": [AIMessage(content=answer)], "sources": sources}
 
 
+def knowledge_guard(state: GraphState) -> str:
+    """质量守卫：判断 knowledge_agent 结果是否达标。
+
+    返回路由目标：'fallback_search' 表示质量差需兜底，'finalize' 表示达标。
+    判断依据：sources 为空、或 answer 含失败/未找到标记。
+    """
+    answer = state["messages"][-1].content if state["messages"] else ""
+    sources = state.get("sources", [])
+    fail_markers = ("查询失败", "未找到", "未配置", "暂无相关资料", "LLM 生成失败")
+    if not sources:
+        return "fallback_search"
+    if any(m in answer for m in fail_markers):
+        return "fallback_search"
+    return "finalize"
+
+
+def fallback_search_agent(state: GraphState) -> dict:
+    """兜底搜索：优先 Tavily 网络搜索，否则降级为 LLM 常识回答。"""
+    last_msg = state["messages"][-1].content if state["messages"] else ""
+    tavily_key = Settings.TAVILY_API_KEY
+    try:
+        if tavily_key:
+            from langchain_tavily import TavilySearch
+
+            tool = TavilySearch(api_key=tavily_key, max_results=5)
+            result = tool.invoke(last_msg)
+            # TavilySearch 是 LangChain BaseTool，invoke 返回搜索摘要文本
+            prompt = (
+                "根据以下网络搜索结果回答问题，引用来源。\n\n"
+                f"搜索结果：\n{result}\n\n问题：{last_msg}"
+            )
+            answer = llm.invoke(prompt).content
+            answer += "\n\n*（来源：网络搜索）*"
+        else:
+            prompt = (
+                "未配置网络搜索，请基于你的知识用中文回答用户问题，"
+                "并说明这是常识回答而非检索结果。\n\n问题：" + last_msg
+            )
+            answer = llm.invoke(prompt).content + "\n\n*（常识回答，未检索网络）*"
+    except Exception as e:
+        answer = f"兜底搜索失败: {e}"
+    return {"messages": [AIMessage(content=answer)], "fallback_used": True}
+
+
 def finalize(state: GraphState) -> dict:
     """收尾：确保有输出。"""
     if not state.get("messages"):

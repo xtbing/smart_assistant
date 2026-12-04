@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from llama_index.core import Document, Settings, VectorStoreIndex
-from llama_index.core.node_parser import SentenceSplitter
+from llama_index.core.node_parser import SimpleNodeParser
 from llama_index.core.schema import TextNode
 from llama_index.vector_stores.chroma import ChromaVectorStore
 
@@ -102,19 +102,19 @@ class DocumentIngestionPipeline:
         """解析所有文件 -> 合并节点 -> 建索引。"""
         size = chunk_size or AppSettings.CHUNK_SIZE
         overlap = chunk_overlap or AppSettings.CHUNK_OVERLAP
-
-        parser = SentenceSplitter(chunk_size=size, chunk_overlap=overlap)
         all_nodes: list[TextNode] = []
 
         for fp in files:
             text = parse_document(fp)
             if not text or not text.strip():
                 continue
-            # 用文件名作为来源元数据
             meta = {"file_name": self.doc_meta.get(fp.name, {}).get("filename", fp.name)}
-            doc = Document(text=text, metadata=meta)
-            nodes = parser.get_nodes_from_documents([doc])
-            all_nodes.extend(nodes)
+            # 手写分块，避免 LlamaIndex 内部依赖 nltk punkt（在新版 nltk 上有权限问题）
+            chunks = self._split_text(text, size, overlap)
+            for c in chunks:
+                if not c or not c.strip():
+                    continue
+                all_nodes.append(TextNode(text=c, metadata=dict(meta)))
 
         if not all_nodes:
             raise ValueError("文档内容为空，无法建立索引")
@@ -128,6 +128,12 @@ class DocumentIngestionPipeline:
         vector_store = ChromaVectorStore(chroma_collection=self._collection)
         self.index = VectorStoreIndex(all_nodes, vector_store=vector_store)
         self.nodes = all_nodes
+
+    @staticmethod
+    def _split_text(text: str, chunk_size: int, overlap: int) -> list[str]:
+        """按字符数简单分块，带重叠。避免依赖 LlamaIndex/nltk 分词。"""
+        step = max(chunk_size - overlap, 1)
+        return [text[i:i + chunk_size] for i in range(0, len(text), step)]
 
     # ---------- 文档列表 ----------
     def list_documents(self) -> list[dict]:

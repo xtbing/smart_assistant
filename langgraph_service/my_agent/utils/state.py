@@ -1,6 +1,6 @@
 """LangGraph 图状态定义。
 
-阶段2：在消息基础上增加 intent（意图）与 sources（检索来源）字段。
+阶段3：增加 fallback_used（是否走了兜底搜索）字段。
 """
 from __future__ import annotations
 
@@ -16,3 +16,5 @@ class GraphState(TypedDict):
     intent: NotRequired[str]
     # 知识库检索来源（knowledge_agent 填充，可选）
     sources: NotRequired[list[str]]
+    # 是否走了兜底搜索（knowledge_guard / fallback_search 填充）
+    fallback_used: NotRequired[bool]
