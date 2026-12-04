@@ -23,3 +23,5 @@ class GraphState(TypedDict):
     outline: NotRequired[str]
     draft: NotRequired[str]
     review_feedback: NotRequired[str]
+    # 短期记忆：历史消息摘要（summarize 节点填充）
+    summary: NotRequired[str]

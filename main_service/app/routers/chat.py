@@ -34,16 +34,26 @@ def _thread_id_for(username: str, conversation_id: str | None) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, seed))
 
 
+def _user_id_for(username: str) -> str:
+    """用户名映射为用户级确定性 UUID（长期记忆跨会话共享）。"""
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"user:{username}"))
+
+
 @router.post("/chat")
 async def chat(
     req: ChatRequest,
     _user: UserModel = Depends(get_current_user),
 ):
     thread_id = _thread_id_for(_user.username, req.conversation_id)
-    result = await langgraph_svc.chat(thread_id, req.message)
+    user_id = _user_id_for(_user.username)
+    result = await langgraph_svc.chat(thread_id, req.message, user_id)
     if result.get("error"):
         raise HTTPException(status_code=502, detail=result["error"])
-    return {"thread_id": thread_id, "answer": result.get("answer", "")}
+    return {
+        "thread_id": thread_id,
+        "answer": result.get("answer", ""),
+        "interrupted": result.get("interrupted", False),
+    }
 
 
 @router.post("/chat/stream")
@@ -52,9 +62,10 @@ async def chat_stream(
     _user: UserModel = Depends(get_current_user),
 ):
     thread_id = _thread_id_for(_user.username, req.conversation_id)
+    user_id = _user_id_for(_user.username)
 
     async def gen():
-        async for line in langgraph_svc.chat_stream(thread_id, req.message):
+        async for line in langgraph_svc.chat_stream(thread_id, req.message, user_id):
             yield line + "\n"
 
     return StreamingResponse(
@@ -71,7 +82,8 @@ async def chat_resume(
 ):
     """恢复 interrupt（写作大纲确认）。"""
     thread_id = _thread_id_for(_user.username, req.conversation_id)
-    result = await langgraph_svc.resume(thread_id, req.message)
+    user_id = _user_id_for(_user.username)
+    result = await langgraph_svc.resume(thread_id, req.message, user_id)
     if result.get("error"):
         raise HTTPException(status_code=502, detail=result["error"])
     return {

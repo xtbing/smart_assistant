@@ -20,14 +20,17 @@ from my_agent.utils.nodes import (
     intent_router,
     knowledge_agent,
     knowledge_guard,
+    summarize,
 )
 from my_agent.utils.state import GraphState
 from my_agent.writing_subgraph.graph import writing_graph
+from my_agent.memory import store
 
 
 def build_graph():
     """构建并编译多分支图，返回可调用图。"""
     builder = StateGraph(GraphState)
+    builder.add_node("summarize", summarize)
     builder.add_node("intent_router", intent_router)
     builder.add_node("knowledge_agent", knowledge_agent)
     builder.add_node("knowledge_guard", knowledge_guard)
@@ -37,7 +40,9 @@ def build_graph():
     builder.add_node("chat_agent", chat_agent)
     builder.add_node("finalize", finalize)
 
-    builder.add_edge(START, "intent_router")
+    # START 先做短期记忆摘要，再进意图路由
+    builder.add_edge(START, "summarize")
+    builder.add_edge("summarize", "intent_router")
 
     # 根据意图路由到 knowledge / writing / chat
     builder.add_conditional_edges(
@@ -65,7 +70,7 @@ def build_graph():
     builder.add_edge("chat_agent", "finalize")
     builder.add_edge("finalize", END)
 
-    return builder.compile(checkpointer=MemorySaver())
+    return builder.compile(checkpointer=MemorySaver(), store=store)
 
 
 graph = build_graph()

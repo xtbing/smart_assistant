@@ -9,10 +9,17 @@
 from __future__ import annotations
 
 import httpx
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_openai import ChatOpenAI
 
 from config.settings import Settings
+from my_agent.memory import MEMORY_TOOLS
 from my_agent.utils.state import GraphState
 
 SYSTEM_PROMPT = "你是一个乐于助人的智能助手，请用简洁、准确的中文回答用户的问题。"
@@ -25,15 +32,70 @@ llm = ChatOpenAI(
     temperature=0.1,
 )
 
+# 绑定长期记忆工具的模型
+llm_with_tools = llm.bind_tools(MEMORY_TOOLS)
+
 # rag 查询接口
 RAG_QUERY_URL = f"{Settings.RAG_API_URL.rstrip('/')}/query"
 
+# 短期记忆参数：消息超过阈值时摘要；对话只用最近窗口
+SUMMARY_TRIGGER = 12   # messages 条数超过该值时触发摘要
+RECENT_WINDOW = 8      # chat_agent 实际使用最近多少条消息
 
-def chat_agent(state: GraphState) -> dict:
-    """普通对话节点：组装系统提示 + 历史消息，调用 LLM。"""
-    messages: list[BaseMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
-    messages.extend(state["messages"])
-    response = llm.invoke(messages)
+
+def summarize(state: GraphState) -> dict:
+    """短期记忆：对话过长时把早期消息压缩成摘要。"""
+    msgs = state["messages"]
+    if len(msgs) <= SUMMARY_TRIGGER:
+        return {}
+    old = msgs[:-6]
+    prev = state.get("summary", "")
+    text = "\n".join(
+        f"{getattr(m, 'type', 'msg')}: {getattr(m, 'content', '')}" for m in old
+    )
+    prompt = (
+        "请把下面的对话合并为一段简洁的中文摘要，保留关键事实与用户偏好。\n"
+        f"已有摘要：{prev or '（无）'}\n\n新的对话内容：\n{text}"
+    )
+    try:
+        summary = llm.invoke(prompt).content.strip()
+    except Exception:
+        summary = prev
+    return {"summary": summary}
+
+
+def chat_agent(state: GraphState, config) -> dict:
+    """普通对话节点：支持长期记忆工具的工具调用循环。"""
+    summary = state.get("summary", "")
+    sys_content = SYSTEM_PROMPT
+    if summary:
+        sys_content += f"\n\n此前对话摘要：\n{summary}"
+    # 滑动窗口：只带最近若干条，避免上下文无限增长
+    recent = state["messages"][-RECENT_WINDOW:]
+    messages: list[BaseMessage] = [SystemMessage(content=sys_content)]
+    messages.extend(recent)
+
+    response = llm_with_tools.invoke(messages)
+    tool_map = {t.name: t for t in MEMORY_TOOLS}
+
+    # 工具调用循环（记忆工具需要存取，可能需要多轮）
+    iterations = 0
+    while getattr(response, "tool_calls", None) and iterations < 4:
+        iterations += 1
+        messages.append(response)
+        for tc in response.tool_calls:
+            tool = tool_map.get(tc["name"])
+            if tool is None:
+                continue
+            try:
+                result = tool.invoke(tc["args"], config)
+            except Exception as e:
+                result = f"工具执行错误: {e}"
+            messages.append(
+                ToolMessage(content=str(result), tool_call_id=tc["id"])
+            )
+        response = llm_with_tools.invoke(messages)
+
     return {"messages": [response]}
 
 

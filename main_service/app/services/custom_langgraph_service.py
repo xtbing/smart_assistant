@@ -16,35 +16,35 @@ class CustomLangGraphService:
     def __init__(self, base_url: str | None = None):
         self.base_url = (base_url or Settings.LANGGRAPH_API_URL).rstrip("/")
 
-    async def chat(self, thread_id: str, message: str) -> dict:
+    async def chat(self, thread_id: str, message: str, user_id: str | None = None) -> dict:
         """非流式：调用 langgraph /api/chat，返回 {"thread_id","answer"}。"""
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 f"{self.base_url}/api/chat",
-                json={"thread_id": thread_id, "message": message},
+                json={"thread_id": thread_id, "message": message, "user_id": user_id},
             )
             resp.raise_for_status()
             return resp.json()
 
-    async def chat_stream(self, thread_id: str, message: str):
+    async def chat_stream(self, thread_id: str, message: str, user_id: str | None = None):
         """流式：调用 langgraph /api/chat/stream，返回 SSE 响应体。"""
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
                 "POST",
                 f"{self.base_url}/api/chat/stream",
-                json={"thread_id": thread_id, "message": message},
+                json={"thread_id": thread_id, "message": message, "user_id": user_id},
             ) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if line:
                         yield line
 
-    async def resume(self, thread_id: str, message: str = "") -> dict:
+    async def resume(self, thread_id: str, message: str = "", user_id: str | None = None) -> dict:
         """恢复 interrupt：调用 langgraph /api/chat/resume。"""
         async with httpx.AsyncClient(timeout=600) as client:
             resp = await client.post(
                 f"{self.base_url}/api/chat/resume",
-                json={"thread_id": thread_id, "message": message},
+                json={"thread_id": thread_id, "message": message, "user_id": user_id},
             )
             resp.raise_for_status()
             return resp.json()

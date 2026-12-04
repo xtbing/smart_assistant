@@ -30,12 +30,18 @@ def _resolve_thread_id(thread_id: str | None) -> str:
     return thread_id or uuid.uuid4().hex
 
 
-def _invoke(message: str, thread_id: str):
+def _invoke(message: str, thread_id: str, user_id: str | None = None):
     """调用图，输入用户消息。
 
     返回 (answer, interrupted)：若图停在 interrupt（写作大纲确认）则 interrupted=True。
     """
-    config = {"configurable": {"thread_id": thread_id}}
+    config = {
+        "configurable": {
+            "thread_id": thread_id,
+            # 长期记忆按 user_id 隔离；缺省用 thread_id 兜底
+            "user_id": user_id or thread_id,
+        }
+    }
     result = graph.invoke(
         {"messages": [HumanMessage(content=message)]},
         config=config,
@@ -57,7 +63,7 @@ def _invoke(message: str, thread_id: str):
 def chat(req: ChatRequest):
     thread_id = _resolve_thread_id(req.thread_id)
     try:
-        answer, interrupted = _invoke(req.message, thread_id)
+        answer, interrupted = _invoke(req.message, thread_id, req.user_id)
         return {
             "thread_id": thread_id,
             "answer": answer,
@@ -76,7 +82,12 @@ def chat_stream(req: ChatRequest):
     ANSWER_NODES = {"chat_agent", "knowledge_agent", "fallback_search", "format_output"}
 
     async def gen():
-        config = {"configurable": {"thread_id": thread_id}}
+        config = {
+            "configurable": {
+                "thread_id": thread_id,
+                "user_id": req.user_id or thread_id,
+            }
+        }
         yield f"data: {json.dumps({'type': 'thread_id', 'thread_id': thread_id})}\n\n"
         try:
             for chunk in graph.stream(
@@ -122,7 +133,12 @@ def chat_resume(req: ResumeRequest):
 
     用 Command(resume=...) 把用户反馈传给 interrupt，图从暂停处继续。
     """
-    config = {"configurable": {"thread_id": req.thread_id}}
+    config = {
+        "configurable": {
+            "thread_id": req.thread_id,
+            "user_id": req.user_id or req.thread_id,
+        }
+    }
     try:
         # Command(resume=...) 恢复被 interrupt 暂停的图
         result = graph.invoke(Command(resume=req.message), config=config)

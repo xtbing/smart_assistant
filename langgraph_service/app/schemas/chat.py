@@ -9,19 +9,17 @@ from pydantic import BaseModel
 class ChatRequest(BaseModel):
     """单轮对话请求。
 
-    thread_id: 会话 ID，main_service 用 uuid5(username) 映射为确定性 ID，
-               保证同一用户的多轮对话落在同一 checkpointer 线程上。
+    thread_id: 会话 ID（会话级，决定 checkpointer 线程隔离）
+    user_id:   用户 ID（用户级，决定长期记忆命名空间隔离）
     message:   用户输入。
     """
     thread_id: Optional[str] = None
+    user_id: Optional[str] = None
     message: str
 
 
 class ResumeRequest(BaseModel):
-    """恢复 interrupt（写作大纲确认）请求。
-
-    thread_id: 会话 ID（必须与初次 /api/chat 一致，才能定位 interrupt 状态）
-    message:   用户对大纲的反馈（确认/修改意见）
-    """
+    """恢复 interrupt（写作大纲确认）请求。"""
     thread_id: str
+    user_id: Optional[str] = None
     message: str = ""
