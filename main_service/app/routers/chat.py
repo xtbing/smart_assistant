@@ -62,3 +62,20 @@ async def chat_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/chat/resume")
+async def chat_resume(
+    req: ChatRequest,
+    _user: UserModel = Depends(get_current_user),
+):
+    """恢复 interrupt（写作大纲确认）。"""
+    thread_id = _thread_id_for(_user.username, req.conversation_id)
+    result = await langgraph_svc.resume(thread_id, req.message)
+    if result.get("error"):
+        raise HTTPException(status_code=502, detail=result["error"])
+    return {
+        "thread_id": thread_id,
+        "answer": result.get("answer", ""),
+        "interrupted": result.get("interrupted", False),
+    }

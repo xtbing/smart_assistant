@@ -13,8 +13,9 @@ import uuid
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
 
-from app.schemas.chat import ChatRequest
+from app.schemas.chat import ChatRequest, ResumeRequest
 from config.settings import Settings
 from my_agent.agent import graph
 from utils.logger import setup_logger
@@ -29,25 +30,39 @@ def _resolve_thread_id(thread_id: str | None) -> str:
     return thread_id or uuid.uuid4().hex
 
 
-def _invoke(message: str, thread_id: str) -> str:
-    """调用图，输入用户消息，返回 AI 回答文本。"""
+def _invoke(message: str, thread_id: str):
+    """调用图，输入用户消息。
+
+    返回 (answer, interrupted)：若图停在 interrupt（写作大纲确认）则 interrupted=True。
+    """
     config = {"configurable": {"thread_id": thread_id}}
-    # 将用户消息作为 HumanMessage 追加进线程状态
     result = graph.invoke(
         {"messages": [HumanMessage(content=message)]},
         config=config,
     )
-    # result["messages"] 最后一条是本次 AI 回答
-    last = result["messages"][-1]
-    return last.content if isinstance(last, AIMessage) else str(last)
+    # 检测 interrupt（写作大纲确认点）
+    interrupts = result.get("__interrupt__") if isinstance(result, dict) else None
+    if interrupts:
+        # interrupt payload 里带着大纲文本（写作子图 outline 节点传入）
+        payload = interrupts[0].value if hasattr(interrupts[0], "value") else interrupts[0]
+        return payload, True
+    last = result.get("messages", [])[-1] if result.get("messages") else None
+    return (
+        (last.content if isinstance(last, AIMessage) else str(last)) if last else "",
+        False,
+    )
 
 
 @router.post("/chat")
 def chat(req: ChatRequest):
     thread_id = _resolve_thread_id(req.thread_id)
     try:
-        answer = _invoke(req.message, thread_id)
-        return {"thread_id": thread_id, "answer": answer}
+        answer, interrupted = _invoke(req.message, thread_id)
+        return {
+            "thread_id": thread_id,
+            "answer": answer,
+            "interrupted": interrupted,
+        }
     except Exception as e:
         logger.exception("chat failed")
         return {"thread_id": thread_id, "error": str(e)}
@@ -56,10 +71,12 @@ def chat(req: ChatRequest):
 @router.post("/chat/stream")
 def chat_stream(req: ChatRequest):
     thread_id = _resolve_thread_id(req.thread_id)
+    # 只有这些节点产出的 LLM 消息才是真正面向用户的回答；
+    # intent_router 等节点只是内部判断，其 token 不应流出。
+    ANSWER_NODES = {"chat_agent", "knowledge_agent", "fallback_search", "format_output"}
 
     async def gen():
         config = {"configurable": {"thread_id": thread_id}}
-        # 流式：先发用户消息，再流式生成 AI 回答
         yield f"data: {json.dumps({'type': 'thread_id', 'thread_id': thread_id})}\n\n"
         try:
             for chunk in graph.stream(
@@ -67,10 +84,26 @@ def chat_stream(req: ChatRequest):
                 config=config,
                 stream_mode="messages",
             ):
-                # chunk 结构：(message_chunk, metadata)
                 msg = chunk[0]
-                if msg and getattr(msg, "content", None):
-                    yield f"data: {json.dumps({'type': 'delta', 'content': msg.content})}\n\n"
+                meta = chunk[1] if len(chunk) > 1 else {}
+                node = meta.get("langgraph_node", "")
+                content = getattr(msg, "content", None)
+                # 只发真正回答节点的 delta
+                if node in ANSWER_NODES and content:
+                    yield f"data: {json.dumps({'type': 'delta', 'content': content})}\n\n"
+
+            # 迭代结束：检查图是否停在 interrupt（写作大纲确认点）
+            state = graph.get_state(config)
+            if state and state.next and state.interrupts:
+                # interrupt payload（大纲）在 state.interrupts[0].value
+                interrupts = state.interrupts
+                first = interrupts[0]
+                outline = getattr(first, "value", None)
+                if not isinstance(outline, str):
+                    # value 可能直接是 dict/其他，尝试提取
+                    outline = str(outline) if outline else ""
+                yield f"data: {json.dumps({'type': 'interrupt', 'outline': outline, 'next': list(state.next)})}\n\n"
+
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         except Exception as e:
             logger.exception("stream failed")
@@ -81,3 +114,27 @@ def chat_stream(req: ChatRequest):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/chat/resume")
+def chat_resume(req: ResumeRequest):
+    """恢复 interrupt（写作大纲确认后继续写正文）。
+
+    用 Command(resume=...) 把用户反馈传给 interrupt，图从暂停处继续。
+    """
+    config = {"configurable": {"thread_id": req.thread_id}}
+    try:
+        # Command(resume=...) 恢复被 interrupt 暂停的图
+        result = graph.invoke(Command(resume=req.message), config=config)
+        last = result.get("messages", [])[-1] if result.get("messages") else None
+        answer = last.content if isinstance(last, AIMessage) else str(last or "")
+        # 若再次 interrupt（多轮确认），标记 pending
+        pending = "__interrupt__" in result if isinstance(result, dict) else False
+        return {
+            "thread_id": req.thread_id,
+            "answer": answer,
+            "interrupted": pending,
+        }
+    except Exception as e:
+        logger.exception("resume failed")
+        return {"thread_id": req.thread_id, "error": str(e)}

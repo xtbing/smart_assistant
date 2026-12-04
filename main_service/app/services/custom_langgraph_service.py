@@ -38,3 +38,13 @@ class CustomLangGraphService:
                 async for line in resp.aiter_lines():
                     if line:
                         yield line
+
+    async def resume(self, thread_id: str, message: str = "") -> dict:
+        """恢复 interrupt：调用 langgraph /api/chat/resume。"""
+        async with httpx.AsyncClient(timeout=600) as client:
+            resp = await client.post(
+                f"{self.base_url}/api/chat/resume",
+                json={"thread_id": thread_id, "message": message},
+            )
+            resp.raise_for_status()
+            return resp.json()

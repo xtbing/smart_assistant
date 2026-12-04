@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import httpx
-from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from config.settings import Settings
@@ -38,16 +38,22 @@ def chat_agent(state: GraphState) -> dict:
 
 
 def intent_router(state: GraphState) -> dict:
-    """意图识别：判断问题是知识库问答还是普通对话。"""
+    """意图识别：判断问题是知识库问答、写作请求还是普通对话。"""
     last_msg = state["messages"][-1].content if state["messages"] else ""
     prompt = (
-        "请判断以下用户问题是否需要查询知识库资料来回答。"
-        "如果问题涉及事实性信息、需要检索文档资料才能准确回答，则输出 'knowledge'；"
-        "否则输出 'chat'。只输出 knowledge 或 chat，不要输出其他内容。\n\n"
-        f"用户问题：{last_msg}"
+        "请判断用户请求的意图类型，只输出以下三者之一：\n"
+        "- writing：用户要求撰写/写作（如写文章、写报告、写文案、总结成文）\n"
+        "- knowledge：用户需要查询知识库资料才能准确回答的事实性问题\n"
+        "- chat：普通闲聊、主观感受、打招呼等\n\n"
+        f"用户请求：{last_msg}"
     )
     resp = llm.invoke(prompt).content.strip().lower()
-    intent = "knowledge" if "knowledge" in resp else "chat"
+    if "writing" in resp:
+        intent = "writing"
+    elif "knowledge" in resp:
+        intent = "knowledge"
+    else:
+        intent = "chat"
     return {"intent": intent}
 
 
@@ -122,3 +128,39 @@ def finalize(state: GraphState) -> dict:
     if not state.get("messages"):
         return {"messages": [AIMessage(content="（无输出）")]}
     return {}
+
+
+def writing_workflow(state: GraphState) -> dict:
+    """写作工作流节点：调用写作子图（含大纲 interrupt）。
+
+    - 首次调用：子图停在大纲 interrupt，返回大纲并提示用户确认。
+    - resume 后：子图继续写正文、审核、输出成稿。
+    """
+    from my_agent.writing_subgraph.graph import writing_graph
+
+    last_msg = state["messages"][-1].content if state["messages"] else ""
+    config = {
+        "configurable": {"thread_id": f"writing_{id(state.get('messages', []))}"}
+    }
+    try:
+        result = writing_graph.invoke(
+            {"messages": [HumanMessage(content=last_msg)]},
+            config=config,
+        )
+        # 子图停在 interrupt：返回大纲，等待用户确认
+        if result.get("__interrupt__"):
+            outline_text = result.get("outline", "")
+            return {
+                "messages": [
+                    AIMessage(
+                        content=f"已生成写作大纲，请确认或提出修改意见：\n\n{outline_text}"
+                    )
+                ],
+                "outline": outline_text,
+                "topic": result.get("topic", ""),
+            }
+        # 子图跑完：返回成稿
+        final_msg = result["messages"][-1]
+        return {"messages": [final_msg]}
+    except Exception as e:
+        return {"messages": [AIMessage(content=f"写作流程出错: {e}")]}

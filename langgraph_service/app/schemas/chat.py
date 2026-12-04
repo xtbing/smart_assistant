@@ -15,3 +15,13 @@ class ChatRequest(BaseModel):
     """
     thread_id: Optional[str] = None
     message: str
+
+
+class ResumeRequest(BaseModel):
+    """恢复 interrupt（写作大纲确认）请求。
+
+    thread_id: 会话 ID（必须与初次 /api/chat 一致，才能定位 interrupt 状态）
+    message:   用户对大纲的反馈（确认/修改意见）
+    """
+    thread_id: str
+    message: str = ""
