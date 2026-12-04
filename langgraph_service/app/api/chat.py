@@ -154,3 +154,36 @@ def chat_resume(req: ResumeRequest):
     except Exception as e:
         logger.exception("resume failed")
         return {"thread_id": req.thread_id, "error": str(e)}
+
+
+@router.get("/chat/history")
+def chat_history(thread_id: str):
+    """获取某会话（thread）的消息历史。"""
+    config = {"configurable": {"thread_id": thread_id}}
+    try:
+        state = graph.get_state(config)
+        msgs = state.values.get("messages", []) if state and state.values else []
+    except Exception:
+        msgs = []
+    out = []
+    for m in msgs:
+        mtype = getattr(m, "type", "")
+        if mtype == "human":
+            out.append({"role": "user", "content": m.content})
+        elif mtype == "ai":
+            content = m.content or ""
+            # 跳过纯工具调用的空 AI 消息
+            if content:
+                out.append({"role": "assistant", "content": content})
+    return {"thread_id": thread_id, "messages": out}
+
+
+@router.delete("/chat/history/{thread_id}")
+def delete_history(thread_id: str):
+    """删除某会话（thread）的检查点状态。"""
+    try:
+        graph.checkpointer.delete_thread(thread_id)
+    except Exception as e:
+        logger.exception("delete thread failed")
+        return {"status": "error", "message": str(e)}
+    return {"status": "success", "thread_id": thread_id}

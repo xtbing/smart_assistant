@@ -48,3 +48,22 @@ class CustomLangGraphService:
             )
             resp.raise_for_status()
             return resp.json()
+
+    async def get_history(self, thread_id: str) -> dict:
+        """获取会话消息历史。"""
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(
+                f"{self.base_url}/api/chat/history",
+                params={"thread_id": thread_id},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    async def delete_history(self, thread_id: str) -> dict:
+        """删除会话检查点状态。"""
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.delete(
+                f"{self.base_url}/api/chat/history/{thread_id}"
+            )
+            resp.raise_for_status()
+            return resp.json()

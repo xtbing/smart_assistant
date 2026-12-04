@@ -10,18 +10,52 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 
 from app.schemas import ChatRequest
 from app.services.auth_service import get_current_user
 from app.services.custom_langgraph_service import CustomLangGraphService
-from models import UserModel
+from db import get_db
+from models import ConversationModel, UserModel
 
 router = APIRouter()
 
 langgraph_svc = CustomLangGraphService()
+
+
+def _upsert_conversation(
+    db: Session, username: str, conversation_id: str | None, first_message: str
+) -> None:
+    """首次发消息时自动创建会话记录；已有会话则刷新更新时间。
+
+    仅当前端传了 conversation_id 时才记录（空则用 default 线程，不建记录）。
+    """
+    if not conversation_id:
+        return
+    row = (
+        db.query(ConversationModel)
+        .filter(
+            ConversationModel.conversation_id == conversation_id,
+            ConversationModel.username == username,
+        )
+        .first()
+    )
+    title = (first_message or "新对话").strip()[:20] or "新对话"
+    if row is None:
+        db.add(
+            ConversationModel(
+                username=username, conversation_id=conversation_id, title=title
+            )
+        )
+    else:
+        row.updated_at = datetime.utcnow()
+        if row.title in ("新对话", ""):
+            row.title = title
+    db.commit()
 
 
 def _thread_id_for(username: str, conversation_id: str | None) -> str:
@@ -43,9 +77,11 @@ def _user_id_for(username: str) -> str:
 async def chat(
     req: ChatRequest,
     _user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     thread_id = _thread_id_for(_user.username, req.conversation_id)
     user_id = _user_id_for(_user.username)
+    _upsert_conversation(db, _user.username, req.conversation_id, req.message)
     result = await langgraph_svc.chat(thread_id, req.message, user_id)
     if result.get("error"):
         raise HTTPException(status_code=502, detail=result["error"])
@@ -60,9 +96,11 @@ async def chat(
 async def chat_stream(
     req: ChatRequest,
     _user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     thread_id = _thread_id_for(_user.username, req.conversation_id)
     user_id = _user_id_for(_user.username)
+    _upsert_conversation(db, _user.username, req.conversation_id, req.message)
 
     async def gen():
         async for line in langgraph_svc.chat_stream(thread_id, req.message, user_id):

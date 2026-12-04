@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import chat, documents, users
+from app.routers import chat, conversations, documents, users
 from app.services.auth_service import get_password_hash
 from config.settings import Settings
 from db import Base, engine, SessionLocal
@@ -60,6 +60,7 @@ app.add_middleware(
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(chat.router, prefix="/api", tags=["chat"])
 app.include_router(documents.router, prefix="/api/docs", tags=["docs"])
+app.include_router(conversations.router, prefix="/api/conversations", tags=["conversations"])
 
 
 @app.get("/health")
