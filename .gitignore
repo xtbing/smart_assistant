@@ -23,6 +23,13 @@ rag_api_service/file/image/
 rag_api_service/file/storage/
 rag_api_service/file/logs/
 
+# Service logs
+*/logs/
+
+# SQLite databases
+*.db
+smart_assistant.db
+
 # Frontend
 node_modules/
 dist/
