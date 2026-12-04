@@ -37,12 +37,20 @@ class Settings:
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
     REDIS_PASSWORD: str = os.getenv("REDIS_PASSWORD", "")
 
+    # 模型 API（embedding 回退 + LLM 生成回答）
+    DASHSCOPE_API_KEY: str = os.getenv("DASHSCOPE_API_KEY", "")
+    DASHSCOPE_BASE_URL: str = os.getenv(
+        "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    DASHSCOPE_MODEL: str = os.getenv("DASHSCOPE_MODEL", "qwen-turbo")
+
     # RAG 参数
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "512"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "50"))
     SIMILARITY_TOP_K: int = int(os.getenv("SIMILARITY_TOP_K", "5"))
     RERANK_TOP_K: int = int(os.getenv("RERANK_TOP_K", "3"))
     EMBEDDING_MODEL_PATH: str = os.getenv("EMBEDDING_MODEL_PATH", "")
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "text-embedding-v1")
     RERANK_MODEL_PATH: str = os.getenv("RERANK_MODEL_PATH", "")
 
     def ensure_dirs(self) -> None:

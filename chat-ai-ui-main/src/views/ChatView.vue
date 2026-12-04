@@ -62,7 +62,10 @@ onMounted(() => {
 <template>
   <div class="flex h-full flex-col bg-white">
     <header class="flex items-center justify-between border-b px-6 py-3">
-      <h1 class="text-lg font-semibold text-gray-800">对话</h1>
+      <div class="flex items-center gap-4">
+        <h1 class="text-lg font-semibold text-gray-800">对话</h1>
+        <el-button size="small" @click="router.push('/documents')">文档管理</el-button>
+      </div>
       <div class="flex items-center gap-4">
         <span class="text-sm text-gray-500">{{ userStore.username }}</span>
         <el-button size="small" @click="logout">退出</el-button>

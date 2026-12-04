@@ -1,7 +1,6 @@
 """mcp_service 启动入口。
 
-阶段0：仅提供 /health 健康检查。
-后续阶段在此加入 FastMCP 服务（transport="streamable-http"）与 query_rag 工具。
+提供 /health 健康检查，并把 FastMCP (query_rag) 挂载到 /mcp。
 """
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config.settings import Settings
+from mcp_server import mcp
 from utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -26,8 +26,13 @@ app.add_middleware(
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok", "service": "mcp_service"}
+
+
+# 把 FastMCP 挂载到 FastAPI app（默认路径 /mcp）
+mcp.from_fastapi(app)
 
 
 if __name__ == "__main__":

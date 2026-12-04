@@ -37,6 +37,7 @@ class Settings:
 
     # 下游服务
     MCP_SERVICE_URL: str = os.getenv("MCP_SERVICE_URL", "http://127.0.0.1:8010/mcp")
+    RAG_API_URL: str = os.getenv("RAG_API_URL", "http://127.0.0.1:8011/api/docs")
 
     # 第三方
     TAVILY_API_KEY: str = os.getenv("TAVILY_API_KEY", "")

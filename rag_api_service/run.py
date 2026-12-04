@@ -1,7 +1,6 @@
 """rag_api_service 启动入口。
 
-阶段0：仅提供 /health 健康检查 + 保证数据目录已创建。
-后续阶段在此加入 REST API（上传/文档列表/query/reset）。
+阶段2：提供 REST API（上传/文档列表/chunks/删除/reset/query）+ /health。
 """
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config.settings import Settings
+from rest_api import router as docs_router
 from utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -24,8 +24,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(docs_router, prefix="/api/docs", tags=["docs"])
+
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok", "service": "rag_api_service"}
 
