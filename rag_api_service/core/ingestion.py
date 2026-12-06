@@ -19,6 +19,7 @@ from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
 
 from config.settings import Settings as AppSettings
+from core import redis_store
 from core.embeddings import get_embed_model
 from core.pdf_parser import is_supported, parse_document
 from utils.logger import setup_logger
@@ -91,6 +92,21 @@ class DocumentIngestionPipeline:
         # 解析 + 分块 + 构建索引
         try:
             self._build_index(saved, chunk_size, chunk_overlap)
+            # 注册到 Redis 文档注册表（失败不影响主流程）
+            for dest in saved:
+                meta = self.doc_meta.get(dest.name, {})
+                try:
+                    redis_store.register_document(
+                        dest.name,
+                        {
+                            "doc_id": dest.name,
+                            "filename": meta.get("filename", dest.name),
+                            "file_path": str(dest),
+                            "size": dest.stat().st_size,
+                        },
+                    )
+                except Exception as e:
+                    logger.warning("Redis 注册文档失败: %s", e)
             total = len(self.nodes)
             names = ", ".join(m["filename"] for m in self.doc_meta.values())
             return "success", f"处理完成，共 {total} 个分块。文档: {names}", self.nodes
@@ -137,17 +153,30 @@ class DocumentIngestionPipeline:
 
     # ---------- 文档列表 ----------
     def list_documents(self) -> list[dict]:
+        # 优先从 Redis 文档注册表读取
+        try:
+            docs = redis_store.list_documents()
+            if docs:
+                return docs
+        except Exception as e:
+            logger.warning("Redis 读取失败，回退到目录扫描: %s", e)
+        # 兜底：扫描 documents 目录，并把结果回填 Redis
         docs_dir = AppSettings.DOCUMENTS_DIR
         docs_dir.mkdir(parents=True, exist_ok=True)
         result = []
         for p in docs_dir.iterdir():
             if p.is_file() and is_supported(p.name):
-                result.append({
+                meta = {
                     "doc_id": p.name,
                     "filename": self.doc_meta.get(p.name, {}).get("filename", p.name),
                     "file_path": str(p),
                     "size": p.stat().st_size,
-                })
+                }
+                result.append(meta)
+                try:
+                    redis_store.register_document(p.name, meta)
+                except Exception:
+                    pass
         return result
 
     # ---------- 删除 ----------
@@ -159,6 +188,11 @@ class DocumentIngestionPipeline:
             return {"status": "error", "message": "文档不存在"}
         target.unlink()
         self.doc_meta.pop(doc_id, None)
+        # 从 Redis 注册表移除
+        try:
+            redis_store.remove_document(doc_id)
+        except Exception as e:
+            logger.warning("Redis 移除文档失败: %s", e)
         # 重建索引
         remaining = self.collect_document_files()
         if remaining:
@@ -190,4 +224,9 @@ class DocumentIngestionPipeline:
         self.index = None
         self.nodes = []
         self.doc_meta = {}
+        # 清空 Redis 文档注册表
+        try:
+            redis_store.clear()
+        except Exception as e:
+            logger.warning("Redis 清空失败: %s", e)
         logger.info("RAG 系统已重置")

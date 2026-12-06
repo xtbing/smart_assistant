@@ -1,16 +1,14 @@
 """长期记忆：基于 langmem 的跨会话记忆工具。
 
-使用 InMemoryStore 作为存储（进程内跨会话共享；重启清空）。
+使用 Postgres store 持久化（跨重启保留）。
 工具 namespace 用 {user_id}，从 config.configurable.user_id 填充，
 保证不同用户记忆隔离。
 """
 from __future__ import annotations
 
-from langgraph.store.memory import InMemoryStore
 from langmem import create_manage_memory_tool, create_search_memory_tool
 
-# 全局 store（同进程跨会话共享）
-store = InMemoryStore()
+from my_agent.runtime import store
 
 # 记忆工具（namespace 占位符 {user_id} 在调用时从 config 填充）
 manage_memory_tool = create_manage_memory_tool(

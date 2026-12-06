@@ -10,7 +10,6 @@ START -> intent_router -> (knowledge_agent | writing_workflow | chat_agent)
 """
 from __future__ import annotations
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from my_agent.utils.nodes import (
@@ -24,7 +23,7 @@ from my_agent.utils.nodes import (
 )
 from my_agent.utils.state import GraphState
 from my_agent.writing_subgraph.graph import writing_graph
-from my_agent.memory import store
+from my_agent.runtime import checkpointer, store
 
 
 def build_graph():
@@ -70,7 +69,7 @@ def build_graph():
     builder.add_edge("chat_agent", "finalize")
     builder.add_edge("finalize", END)
 
-    return builder.compile(checkpointer=MemorySaver(), store=store)
+    return builder.compile(checkpointer=checkpointer, store=store)
 
 
 graph = build_graph()
